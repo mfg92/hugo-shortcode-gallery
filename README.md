@@ -195,7 +195,9 @@ The metadata embedded in a image can be extended/overshadowed by a metadata side
 
 ## Requirements
 
-This component requires a Hugo **extended** version ≥ 0.132.0.
+This component requires Hugo ≥ 0.172.0.
+Because the gallery makes use of Sass, [Dart Sass](https://gohugo.io/functions/css/sass/#installation-overview)
+must also be installed and available in `PATH`.
 
 ## Dependencies
 
