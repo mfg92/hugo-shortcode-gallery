@@ -428,7 +428,7 @@ Ordinal: {{ .Ordinal}}
 						{{ if $storeSelectedFilterInUrl }}
 							// save applied filter in browser url
 							const params = new URLSearchParams(location.hash.replace(/^\#/,""));
-							params.set('gallery-filter', filterConfig.label);+
+							params.set('gallery-filter', filterConfig.label);
 							window.history.replaceState("", "", location.pathname + location.search + "#" + params.toString());
 						{{ end }}
 					});
