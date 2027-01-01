@@ -363,7 +363,7 @@ Ordinal: {{ .Ordinal}}
                 if (swipeboxInstance) {
                     swipeboxInstance.refresh();
                 } else {
-                    swipeboxInstance = window.HSCGjQuery(".galleryImg").swipebox(
+                    swipeboxInstance = window.HSCGjQuery(galleryElement).find(".galleryImg").swipebox(
                         Object.assign({}, { {{ $swipeboxParameters | safeJS }} })
                     );
                 }
