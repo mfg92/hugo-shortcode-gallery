@@ -195,13 +195,26 @@ The metadata embedded in a image can be extended/overshadowed by a metadata side
 
 ## Requirements
 
-This component requires Hugo ≥ 0.172.0.
+This component requires Hugo ≥ 0.174.0.
 Because the gallery makes use of Sass, [Dart Sass](https://gohugo.io/functions/css/sass/#installation-overview)
 must also be installed and available in `PATH`.
 
+## Migrating to Justified Gallery 4
+
+The current version of the shortcode uses [Justified Gallery 4](https://miromannino.github.io/Justified-Gallery/)
+instead of the jQuery plugin from version 3.x. The shortcode parameters and generated gallery markup remain unchanged,
+but the following points should be checked when upgrading:
+
+- The gallery is loaded as a JavaScript module. Browsers that do not support ES modules are no longer supported.
+- `jQuery` is still required for the Swipebox integration. Continue to set `loadJQuery=true` when
+  your theme does not already load jQuery.
+- Review any `justifiedGalleryParameters` or `galleryJustifiedGalleryParameters` configuration. Justified Gallery 4
+  removed the `cssAnimation`, `imagesAnimationDuration`, and `captionSettings` options. Remove these options
+  from your configuration because they no longer have an effect.
+
 ## Dependencies
 
-The component uses (and includes) [*Justified Gallery*](http://miromannino.github.io/Justified-Gallery/)
+The component uses (and includes) [*Justified Gallery* v4.0.2](https://miromannino.github.io/Justified-Gallery/)
 to render the images between the text and [*Swipebox*](http://brutaldesign.github.io/swipebox/)
 to show them full screen. These dependencies are included in this repository.
 

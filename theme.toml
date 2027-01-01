@@ -5,7 +5,7 @@ description = "A theme component with a gallery shortcode for the static site ge
 homepage = "https://github.com/mfg92/hugo-shortcode-gallery"
 demosite = "https://matze.rocks/images"
 tags = ["Gallery", "Responsive", "Shortcode"]
-min_version = "0.172.0"
+min_version = "0.174.0"
 
 [author]
   name = "mfg92"

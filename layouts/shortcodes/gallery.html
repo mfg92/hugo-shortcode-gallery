@@ -21,6 +21,8 @@
 
 {{ $sortOrder := .Get "sortOrder" | default (.Site.Params.gallerySortOrder | default "asc") }}
 
+{{ $lastRowJustification := .Get "lastRow" | default (.Site.Params.galleryLastRow | default "justify") }}
+
 {{ $rowHeight := .Get "rowHeight" | default (.Site.Params.galleryRowHeight | default 150) }}
 
 {{ $margins := .Get "margins" | default (.Site.Params.galleryRowMargins | default 5) }}
@@ -51,26 +53,6 @@
 	[params] resourceDir. -->
 {{ $thumbnailResourceDir := printf "%s%s" (.Site.Params.resourceDir | default "resources") "/_gen/images/" }}
 
-<!-- Load jquery, jquery-lazy, swipebox and justified_gallery only once per page -->
-{{ if not (.Page.Scratch.Get "galleryLoaded") }}
-	{{ .Page.Scratch.Set "galleryLoaded" true }}
-	<!-- Use relURL to support hugo projects that run in a subdirectory (bug #18) -->
-
-	{{ if $loadJQuery }}
-		<script src="{{ "shortcode-gallery/jquery-3.7.1.min.js" | relURL }}"></script>
-	{{ end }}
-
-	{{ if not (eq $previewType "none") }}
-		<script src="{{ "shortcode-gallery/lazy/jquery.lazy.min.js" | relURL }}"></script>
-	{{ end }}
-
-	<script src="{{ "shortcode-gallery/swipebox/js/jquery.swipebox.min.js" | relURL }}"></script>
-	<link rel="stylesheet" href="{{ "shortcode-gallery/swipebox/css/swipebox.min.css"| relURL }}">
-
-	<script src="{{ "shortcode-gallery/justified_gallery/jquery.justifiedGallery.min.js"| relURL }}"></script>
-	<link rel="stylesheet" href="{{ "shortcode-gallery/justified_gallery/justifiedGallery.min.css"| relURL }}"/>
-{{ end }}
-
 <style>
 	{{ if (eq $thumbnailHoverEffect "enlarge") }}
 		.jg-entry img {
@@ -92,8 +74,8 @@
 Ordinal increases every time this shortcode is used in a document
 Ordinal: {{ .Ordinal}}
 -->
-{{ $galleryId := (printf "gallery-%v-%v" .Page.File.UniqueID .Ordinal)}}
-{{ $galleryWrapperId := (printf "gallery-%v-%v-wrapper" .Page.File.UniqueID .Ordinal)}}
+{{ $galleryId := .Get "galleryId" | default (printf "gallery-%v-%v" .Page.File.UniqueID .Ordinal) }}
+{{ $galleryWrapperId := printf "%v-wrapper" $galleryId }}
 
 <div id="{{ $galleryWrapperId }}" class="gallery-wrapper">
 <div id="{{ $galleryId }}" class="justified-gallery">
@@ -213,7 +195,53 @@ Ordinal: {{ .Ordinal}}
 </div>
 </div>
 
-<script>
+<script type="module">
+	import { JustifiedGallery } from "{{ "shortcode-gallery/justified_gallery/justified-gallery.js" | relURL }}";
+
+	// Resolve asset URLs for the gallery, jQuery, and Swipebox.
+	const swipeboxCssUrl = "{{ "shortcode-gallery/swipebox/css/swipebox.min.css" | relURL }}";
+	const justifiedGalleryCssUrl = "{{ "shortcode-gallery/justified_gallery/justified-gallery.css" | relURL }}";
+	const jqueryUrl = "{{ "shortcode-gallery/jquery-3.8.0.min.js" | relURL }}";
+	const swipeboxUrl = "{{ "shortcode-gallery/swipebox/js/jquery.swipebox.min.js" | relURL }}";
+	const loadJQuery = {{ $loadJQuery }};
+
+	// Load a stylesheet once, even if multiple galleries request the same asset.
+	function loadStylesheet(url) {
+		if (document.querySelector(`link[href="${url}"]`)) {
+			return;
+		}
+
+		const link = document.createElement("link");
+		link.rel = "stylesheet";
+		link.href = url;
+		document.head.append(link);
+	}
+
+	// Dynamically load a script and wait until it succeeds or fails.
+	function loadScript(url) {
+		return new Promise((resolve, reject) => {
+			const script = document.createElement("script");
+			script.src = url;
+			script.addEventListener("load", resolve, { once: true });
+			script.addEventListener("error", reject, { once: true });
+			document.head.append(script);
+		});
+	}
+
+	// Load jQuery only when required and permitted by the shortcode options.
+	if (!window.jQuery) {
+		if (!loadJQuery) {
+			throw new Error("jQuery is not loaded, hugo-shortcode-gallery wont work without it!");
+		}
+		await loadScript(jqueryUrl);
+	}
+	// Load the Swipebox plugin unless it is already available.
+	if (!window.jQuery?.fn?.swipebox) {
+		await loadScript(swipeboxUrl);
+	}
+	loadStylesheet(swipeboxCssUrl);
+	loadStylesheet(justifiedGalleryCssUrl);
+
 	if (!("HSCGjQuery" in window)) {
 		if (!window.jQuery) {
 			throw new Error("jQuery is not loaded, hugo-shortcode-gallery wont work without it!");
@@ -229,35 +257,73 @@ Ordinal: {{ .Ordinal}}
 	;(function($) {
 
 		$( document ).ready(() => {
-			const gallery = $("#{{ $galleryId }}");
-			{{ $lastRowJustification := .Get "lastRow" | default (.Site.Params.galleryLastRow | default "justify") }}
+			const galleryElement = document.getElementById("{{ $galleryId }}");
 
-			// the instance of swipebox, it will be set once justifiedGallery is initialized
+			// The instance of swipebox, it will be set once justifiedGallery is initialized
 			let swipeboxInstance = null;
+			let lazyImageObserver = null;
+            // When the gallery is initialized, we will start lazy loading images.
+            // If there are filter options, we will not initialize the gallery until a filter is selected.
+			let galleryInitialized = {{ if eq $filterOptions "[]" }}true{{ else }}false{{ end }};
+			let activeFilterFunction = null;
 
-			// before the gallery initialization the listener has to be added
-			// else we can get a race condition and the listener is never called
-			gallery.on('jg.complete', () => {
-				{{ if or (eq $previewType "blur") (eq $previewType "color") }}
-					// if there is already some low resolution image data loaded, then we will wait for loading´
-					// the hi-res until the justified gallery has done the layout
-					$(() => {
-						$('.lazy').Lazy({
-							visibleOnly: true,
-							afterLoad: element => element.css({filter: "none", transition: "filter 1.0s ease-in-out"})
+			// Load a thumbnail, update the image sources, and remove the preview state.
+			function loadHighResolutionImage(image) {
+				const source = image.dataset.src;
+				if (!source) {
+					return;
+				}
+
+				const highResolutionImage = new Image();
+				highResolutionImage.addEventListener("load", () => {
+					image.src = source;
+					image.removeAttribute("data-src");
+					// Keep both sources in sync so gallery resize/reinitialize preserves the loaded image.
+					image.dataset.jgOriginalSrc = source;
+					image.dataset.jgSrc = source;
+					image.style.filter = "none";
+					image.style.transition = "filter 1.0s ease-in-out";
+				}, { once: true });
+				highResolutionImage.addEventListener("error", () => {
+					console.error("Failed to load gallery image:", source);
+				}, { once: true });
+				highResolutionImage.src = source;
+			}
+
+			// Start lazy loading after the gallery layout is ready.
+			function initializeLazyImages() {
+				const lazyImages = galleryElement.querySelectorAll("img.lazy");
+				if (!lazyImages.length) {
+					return;
+				}
+
+				if (!("IntersectionObserver" in window)) {
+					lazyImages.forEach(loadHighResolutionImage);
+					return;
+				}
+
+				if (!lazyImageObserver) {
+					lazyImageObserver = new IntersectionObserver(entries => {
+						entries.forEach(entry => {
+							if (!entry.isIntersecting) {
+								return;
+							}
+
+							loadHighResolutionImage(entry.target);
+							lazyImageObserver.unobserve(entry.target);
 						});
-					});
-				{{ end }}
+					}, { rootMargin: "500px" });
+				}
 
-				swipeboxInstance = $('.galleryImg').swipebox(
-					$.extend({},
-						{ {{ $swipeboxParameters | safeJS }} }
-					)
-				);
-			});
+				// Observe only images that still have a pending high-resolution source.
+				lazyImages.forEach(image => {
+					if (image.dataset.src) {
+						lazyImageObserver.observe(image);
+					}
+				});
+			}
 
-			// initialize the justified gallery
-			gallery.justifiedGallery($.extend(
+			const baseJustifiedGallerySettings = $.extend(
 				{
 					rowHeight : {{ $rowHeight }},
 					margins : {{ $margins }},
@@ -266,6 +332,8 @@ Ordinal: {{ .Ordinal}}
 					waitThumbnailsLoad : false,
 					lastRow : {{ $lastRowJustification }},
 					captions : false,
+					// Keep the embedded preview as the source until the observer loads the thumbnail.
+					thumbnailPath : source => source,
 					// if there is at least one filter option
 					{{ if not (eq $filterOptions "[]") }}
 						// we first show no images at all
@@ -275,7 +343,49 @@ Ordinal: {{ .Ordinal}}
 					{{ end }}
 				},
 				{ {{ $justifiedGalleryParameters | safeJS }} }
-			));
+			);
+
+			let justifiedGallery;
+
+			// Apply overrides by recreating the gallery and preserving custom event handlers.
+			function initializeJustifiedGallery(settingsOverrides = {}) {
+				if (justifiedGallery) {
+					justifiedGallery.destroy();
+				}
+
+				const settings = $.extend({}, baseJustifiedGallerySettings, settingsOverrides);
+				const triggerEvent = settings.triggerEvent;
+				settings.triggerEvent = function(event) {
+					if (event === "jg.complete") {
+						{{ if or (eq $previewType "blur") (eq $previewType "color") }}
+							// if there is already some low resolution image data loaded, then we will wait for loading
+							// the hi-res until the justified gallery has done the layout
+							if (galleryInitialized) {
+								initializeLazyImages();
+							}
+						{{ end }}
+
+						if (swipeboxInstance) {
+							swipeboxInstance.refresh();
+						} else {
+							swipeboxInstance = $('.galleryImg').swipebox(
+								$.extend({},
+									{ {{ $swipeboxParameters | safeJS }} }
+								)
+							);
+						}
+					}
+
+					if (typeof triggerEvent === "function") {
+						triggerEvent.call(this, event);
+					}
+				};
+
+				justifiedGallery = new JustifiedGallery(galleryElement, settings);
+				justifiedGallery.init();
+			}
+
+			initializeJustifiedGallery();
 
 			// only include JS code for filter options if there at least one filter option
 			{{ if not (eq $filterOptions "[]") }}
@@ -345,7 +455,7 @@ Ordinal: {{ .Ordinal}}
 
 				// insert a div for inserting filter buttons before the gallery
 				const filterBar = $("<div class='justified-gallery-filterbar'/>");
-				gallery.before(filterBar);
+				galleryElement.before(filterBar[0]);
 
 				var wrapper = document.getElementById("{{ $galleryWrapperId }}");
 
@@ -359,14 +469,11 @@ Ordinal: {{ .Ordinal}}
 					}
 
 					wrapper.classList.toggle("fulltab");
-					gallery.justifiedGallery({
+					initializeJustifiedGallery({
 						rowHeight : {{ $rowHeight }} * (activate ? 1.5 : 1.0),
 						lastRow: (activate ? "nojustify": {{ $lastRowJustification }}),
-						// force justifiedGallery to refresh
-						refreshTime: 0,
+						filter: activeFilterFunction,
 					});
-					// force justifiedGallery to refresh
-					gallery.data('jg.controller').startImgAnalyzer();
 					fullTabButton.html(wrapper.classList.contains("fulltab") ? compressIcon : expandIcon)
 				};
 
@@ -383,7 +490,9 @@ Ordinal: {{ .Ordinal}}
 
 				function activateFilterButton(filterButton) {
 					// activate associated filter
-					gallery.justifiedGallery({filter : filterButton.filter});
+					galleryInitialized = true;
+					activeFilterFunction = filterButton.filter;
+					initializeJustifiedGallery({filter : activeFilterFunction});
 					// remove select class from all other selected buttons
 					filterBar.find('.selected').removeClass('selected');
 					filterButton.addClass("selected");
