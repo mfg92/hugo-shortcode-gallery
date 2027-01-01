@@ -228,26 +228,29 @@ Ordinal: {{ .Ordinal}}
 		});
 	}
 
-	// Load jQuery only when required and permitted by the shortcode options.
-	if (!window.jQuery) {
-		if (!loadJQuery) {
-			throw new Error("jQuery is not loaded, hugo-shortcode-gallery wont work without it!");
-		}
-		await loadScript(jqueryUrl);
-	}
-	// Load the Swipebox plugin unless it is already available.
-	if (!window.jQuery?.fn?.swipebox) {
-		await loadScript(swipeboxUrl);
-	}
-	loadStylesheet(swipeboxCssUrl);
-	loadStylesheet(justifiedGalleryCssUrl);
-
-	if (!("HSCGjQuery" in window)) {
+	// Reuse the jQuery instance isolated by another gallery, if present.
+	if (!window.HSCGjQuery) {
 		if (!window.jQuery) {
-			throw new Error("jQuery is not loaded, hugo-shortcode-gallery wont work without it!");
+			if (!loadJQuery) {
+				throw new Error("jQuery is not loaded, hugo-shortcode-gallery wont work without it!");
+			}
+			await loadScript(jqueryUrl);
 		}
 		window.HSCGjQuery = window.jQuery.noConflict(true);
 	}
+
+	// Swipebox expects to find jQuery through window.jQuery while it loads.
+	if (!window.HSCGjQuery.fn.swipebox) {
+		const previousJQuery = window.jQuery;
+		window.jQuery = window.HSCGjQuery;
+		try {
+			await loadScript(swipeboxUrl);
+		} finally {
+			window.jQuery = previousJQuery;
+		}
+	}
+	loadStylesheet(swipeboxCssUrl);
+	loadStylesheet(justifiedGalleryCssUrl);
 
     const galleryElement = document.getElementById("{{ $galleryId }}");
 
