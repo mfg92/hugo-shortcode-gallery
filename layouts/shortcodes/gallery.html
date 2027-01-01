@@ -249,309 +249,296 @@ Ordinal: {{ .Ordinal}}
 		window.HSCGjQuery = window.jQuery.noConflict(true);
 	}
 
-	// Isolate all our variables from other scripts.
-	// See: https://www.nicoespeon.com/en/2013/05/properly-isolate-variables-in-javascript/
-	// We also expect to get jQuery as a parameter, so that if a second instance of jQuery is loaded
-	// after this script is executed (e.g. by a Hugo theme), we will still be referencing the previous
-	// version of jQuery that has all our plugins loaded.
-	;(function($) {
+    const galleryElement = document.getElementById("{{ $galleryId }}");
 
-		$( document ).ready(() => {
-			const galleryElement = document.getElementById("{{ $galleryId }}");
+    // The instance of swipebox, it will be set once justifiedGallery is initialized
+    let swipeboxInstance = null;
+    let lazyImageObserver = null;
+    // When the gallery is initialized, we will start lazy loading images.
+    // If there are filter options, we will not initialize the gallery until a filter is selected.
+    let galleryInitialized = {{ if eq $filterOptions "[]" }}true{{ else }}false{{ end }};
+    let activeFilterFunction = null;
 
-			// The instance of swipebox, it will be set once justifiedGallery is initialized
-			let swipeboxInstance = null;
-			let lazyImageObserver = null;
-            // When the gallery is initialized, we will start lazy loading images.
-            // If there are filter options, we will not initialize the gallery until a filter is selected.
-			let galleryInitialized = {{ if eq $filterOptions "[]" }}true{{ else }}false{{ end }};
-			let activeFilterFunction = null;
+    // Load a thumbnail, update the image sources, and remove the preview state.
+    function loadHighResolutionImage(image) {
+        const source = image.dataset.src;
+        if (!source) {
+            return;
+        }
 
-			// Load a thumbnail, update the image sources, and remove the preview state.
-			function loadHighResolutionImage(image) {
-				const source = image.dataset.src;
-				if (!source) {
-					return;
-				}
+        const highResolutionImage = new Image();
+        highResolutionImage.addEventListener("load", () => {
+            image.src = source;
+            image.removeAttribute("data-src");
+            // Keep both sources in sync so gallery resize/reinitialize preserves the loaded image.
+            image.dataset.jgOriginalSrc = source;
+            image.dataset.jgSrc = source;
+            image.style.filter = "none";
+            image.style.transition = "filter 1.0s ease-in-out";
+        }, { once: true });
+        highResolutionImage.addEventListener("error", () => {
+            console.error("Failed to load gallery image:", source);
+        }, { once: true });
+        highResolutionImage.src = source;
+    }
 
-				const highResolutionImage = new Image();
-				highResolutionImage.addEventListener("load", () => {
-					image.src = source;
-					image.removeAttribute("data-src");
-					// Keep both sources in sync so gallery resize/reinitialize preserves the loaded image.
-					image.dataset.jgOriginalSrc = source;
-					image.dataset.jgSrc = source;
-					image.style.filter = "none";
-					image.style.transition = "filter 1.0s ease-in-out";
-				}, { once: true });
-				highResolutionImage.addEventListener("error", () => {
-					console.error("Failed to load gallery image:", source);
-				}, { once: true });
-				highResolutionImage.src = source;
-			}
+    // Start lazy loading after the gallery layout is ready.
+    function initializeLazyImages() {
+        const lazyImages = galleryElement.querySelectorAll("img.lazy");
+        if (!lazyImages.length) {
+            return;
+        }
 
-			// Start lazy loading after the gallery layout is ready.
-			function initializeLazyImages() {
-				const lazyImages = galleryElement.querySelectorAll("img.lazy");
-				if (!lazyImages.length) {
-					return;
-				}
+        if (!("IntersectionObserver" in window)) {
+            lazyImages.forEach(loadHighResolutionImage);
+            return;
+        }
 
-				if (!("IntersectionObserver" in window)) {
-					lazyImages.forEach(loadHighResolutionImage);
-					return;
-				}
+        if (!lazyImageObserver) {
+            lazyImageObserver = new IntersectionObserver(entries => {
+                entries.forEach(entry => {
+                    if (!entry.isIntersecting) {
+                        return;
+                    }
 
-				if (!lazyImageObserver) {
-					lazyImageObserver = new IntersectionObserver(entries => {
-						entries.forEach(entry => {
-							if (!entry.isIntersecting) {
-								return;
-							}
+                    loadHighResolutionImage(entry.target);
+                    lazyImageObserver.unobserve(entry.target);
+                });
+            }, { rootMargin: "500px" });
+        }
 
-							loadHighResolutionImage(entry.target);
-							lazyImageObserver.unobserve(entry.target);
-						});
-					}, { rootMargin: "500px" });
-				}
+        // Observe only images that still have a pending high-resolution source.
+        lazyImages.forEach(image => {
+            if (image.dataset.src) {
+                lazyImageObserver.observe(image);
+            }
+        });
+    }
 
-				// Observe only images that still have a pending high-resolution source.
-				lazyImages.forEach(image => {
-					if (image.dataset.src) {
-						lazyImageObserver.observe(image);
-					}
-				});
-			}
+    const baseJustifiedGallerySettings = Object.assign(
+        {
+            rowHeight : {{ $rowHeight }},
+            margins : {{ $margins }},
+            border : 0,
+            randomize : {{ $randomize }},
+            waitThumbnailsLoad : false,
+            lastRow : {{ $lastRowJustification }},
+            captions : false,
+            // Keep the embedded preview as the source until the observer loads the thumbnail.
+            thumbnailPath : source => source,
+            // if there is at least one filter option
+            {{ if not (eq $filterOptions "[]") }}
+                // we first show no images at all
+                // till the code way below selects a filter and applies it
+                // this prevent creating the layout twice
+                filter : () => false
+            {{ end }}
+        },
+        { {{ $justifiedGalleryParameters | safeJS }} }
+    );
 
-			const baseJustifiedGallerySettings = $.extend(
-				{
-					rowHeight : {{ $rowHeight }},
-					margins : {{ $margins }},
-					border : 0,
-					randomize : {{ $randomize }},
-					waitThumbnailsLoad : false,
-					lastRow : {{ $lastRowJustification }},
-					captions : false,
-					// Keep the embedded preview as the source until the observer loads the thumbnail.
-					thumbnailPath : source => source,
-					// if there is at least one filter option
-					{{ if not (eq $filterOptions "[]") }}
-						// we first show no images at all
-						// till the code way below selects a filter and applies it
-						// this prevent creating the layout twice
-						filter : () => false
-					{{ end }}
-				},
-				{ {{ $justifiedGalleryParameters | safeJS }} }
-			);
+    let justifiedGallery;
 
-			let justifiedGallery;
+    // Apply overrides by recreating the gallery and preserving custom event handlers.
+    function initializeJustifiedGallery(settingsOverrides = {}) {
+        if (justifiedGallery) {
+            justifiedGallery.destroy();
+        }
 
-			// Apply overrides by recreating the gallery and preserving custom event handlers.
-			function initializeJustifiedGallery(settingsOverrides = {}) {
-				if (justifiedGallery) {
-					justifiedGallery.destroy();
-				}
+        const settings = Object.assign({}, baseJustifiedGallerySettings, settingsOverrides);
+        const triggerEvent = settings.triggerEvent;
+        settings.triggerEvent = function(event) {
+            if (event === "jg.complete") {
+                {{ if or (eq $previewType "blur") (eq $previewType "color") }}
+                    // if there is already some low resolution image data loaded, then we will wait for loading
+                    // the hi-res until the justified gallery has done the layout
+                    if (galleryInitialized) {
+                        initializeLazyImages();
+                    }
+                {{ end }}
 
-				const settings = $.extend({}, baseJustifiedGallerySettings, settingsOverrides);
-				const triggerEvent = settings.triggerEvent;
-				settings.triggerEvent = function(event) {
-					if (event === "jg.complete") {
-						{{ if or (eq $previewType "blur") (eq $previewType "color") }}
-							// if there is already some low resolution image data loaded, then we will wait for loading
-							// the hi-res until the justified gallery has done the layout
-							if (galleryInitialized) {
-								initializeLazyImages();
-							}
-						{{ end }}
+                if (swipeboxInstance) {
+                    swipeboxInstance.refresh();
+                } else {
+                    swipeboxInstance = window.HSCGjQuery(".galleryImg").swipebox(
+                        Object.assign({}, { {{ $swipeboxParameters | safeJS }} })
+                    );
+                }
+            }
 
-						if (swipeboxInstance) {
-							swipeboxInstance.refresh();
-						} else {
-							swipeboxInstance = $('.galleryImg').swipebox(
-								$.extend({},
-									{ {{ $swipeboxParameters | safeJS }} }
-								)
-							);
-						}
-					}
+            if (typeof triggerEvent === "function") {
+                triggerEvent.call(this, event);
+            }
+        };
 
-					if (typeof triggerEvent === "function") {
-						triggerEvent.call(this, event);
-					}
-				};
+        justifiedGallery = new JustifiedGallery(galleryElement, settings);
+        justifiedGallery.init();
+    }
 
-				justifiedGallery = new JustifiedGallery(galleryElement, settings);
-				justifiedGallery.init();
-			}
+    initializeJustifiedGallery();
 
-			initializeJustifiedGallery();
+    // only include JS code for filter options if there at least one filter option
+    {{ if not (eq $filterOptions "[]") }}
 
-			// only include JS code for filter options if there at least one filter option
-			{{ if not (eq $filterOptions "[]") }}
+        // this function can be used to create a function that can be used by justifiedGallery
+        // for filtering images by their metadata
+        function createMetadataFilter(filterFunction) {
+            return (entry, index, array) => {
+                const link = entry.querySelector("a");
+                let meta = link?.getAttribute("data-meta");
+                meta = meta ? JSON.parse(meta) : {};
 
-				// this function can be used to create a function that can be used by justifiedGallery
-				// for filtering images by their metadata
-				function createMetadataFilter(filterFunction) {
-					return (entry, index, array) => {
-						let meta = $(entry).find("a").attr("data-meta");
-						meta = meta ? JSON.parse(meta) : {};
+                let include = filterFunction(meta);
 
-						let include = filterFunction(meta);
+                // only those images visible in justified gallery should be displayed
+                // in swipebox (only <a> with class galleryImg are displayed in swipebox)
+                link?.classList.toggle("galleryImg", include);
 
-						// only those images visible in justified gallery should be displayed
-						// in swipebox (only <a> with class galleryImg are displayed in swipebox)
-						$(entry).find("a").toggleClass("galleryImg", include);
+                return include;
+            }
+        }
 
-						return include;
-					}
-				}
+        // this function returns a function that can be used by justifiedGallery
+        // for filtering images by their tags
+        function createTagFilter(tagsRegexString) {
+            const tagsRegex = RegExp(tagsRegexString);
+            return createMetadataFilter(meta => {
+                let tags = meta.Tags;
+                tags = tags ? tags : [];
+                return tags.some(tag => tagsRegex.test(tag));
+            });
+        };
 
-				// this function returns a function that can be used by justifiedGallery
-				// for filtering images by their tags
-				function createTagFilter(tagsRegexString) {
-					const tagsRegex = RegExp(tagsRegexString);
-					return createMetadataFilter(meta => {
-						let tags = meta.Tags;
-						tags = tags ? tags : [];
-						return tags.some(tag => tagsRegex.test(tag));
-					});
-				};
+        // this function returns a function that can be used by justifiedGallery
+        // for filtering images by their description
+        function createImageDescriptionFilter(descriptionRegexString) {
+            const descriptionRegex = RegExp(descriptionRegexString);
+            return createMetadataFilter(meta => {
+                let imageDescription = meta.ImageDescription;
+                return imageDescription !== null && descriptionRegex.test(imageDescription);
+            });
+        };
 
-				// this function returns a function that can be used by justifiedGallery
-				// for filtering images by their description
-				function createImageDescriptionFilter(descriptionRegexString) {
-					const descriptionRegex = RegExp(descriptionRegexString);
-					return createMetadataFilter(meta => {
-						let imageDescription = meta.ImageDescription;
-						return imageDescription !== null && descriptionRegex.test(imageDescription);
-					});
-				};
+        // this function returns a function that can be used by justifiedGallery
+        // for filtering images by their star rating
+        function createRatingFilter(min, max) {
+            return createMetadataFilter(meta => {
+                let rating = meta.Rating;
+                if(rating === null){
+                    rating = -1;
+                }
+                return rating >= min && rating <= max;
+            });
+        };
 
-				// this function returns a function that can be used by justifiedGallery
-				// for filtering images by their star rating
-				function createRatingFilter(min, max) {
-					return createMetadataFilter(meta => {
-						let rating = meta.Rating;
-						if(rating === null){
-							rating = -1;
-						}
-						return rating >= min && rating <= max;
-					});
-				};
-
-				// this function returns a function that can be used by justifiedGallery
-				// for filtering images by their color labels
-				function createColorLabelFilter(color) {
-					color = color.charAt(0).toLowerCase()
-					return createMetadataFilter(meta => {
-						let colors = meta.ColorLabels;
-						return colors && colors.includes(color);
-					});
-				};
+        // this function returns a function that can be used by justifiedGallery
+        // for filtering images by their color labels
+        function createColorLabelFilter(color) {
+            color = color.charAt(0).toLowerCase()
+            return createMetadataFilter(meta => {
+                let colors = meta.ColorLabels;
+                return colors && colors.includes(color);
+            });
+        };
 
 
-				const filterOptions = {{ $filterOptions | safeJS }};
+        const filterOptions = {{ $filterOptions | safeJS }};
 
-				// insert a div for inserting filter buttons before the gallery
-				const filterBar = $("<div class='justified-gallery-filterbar'/>");
-				galleryElement.before(filterBar[0]);
+        // insert a div for inserting filter buttons before the gallery
+        const filterBar = document.createElement("div");
+        filterBar.className = "justified-gallery-filterbar";
+        galleryElement.before(filterBar);
 
-				var wrapper = document.getElementById("{{ $galleryWrapperId }}");
+        var wrapper = document.getElementById("{{ $galleryWrapperId }}");
 
-				// inline svg icons
-				const expandIcon = '{{ (resources.Get "shortcode-gallery/font-awesome/expand-alt-solid.svg").Content | safeHTML }}';
-				const compressIcon = '{{ (resources.Get "shortcode-gallery/font-awesome/compress-alt-solid.svg").Content | safeHTML }}';
+        // inline svg icons
+        const expandIcon = '{{ (resources.Get "shortcode-gallery/font-awesome/expand-alt-solid.svg").Content | safeHTML }}';
+        const compressIcon = '{{ (resources.Get "shortcode-gallery/font-awesome/compress-alt-solid.svg").Content | safeHTML }}';
 
-				function setFulltab(activate) {
-					if(activate == wrapper.classList.contains("fulltab")){
-						return;  // nothing to do, we are already in the right state
-					}
+        function setFulltab(activate) {
+            if(activate == wrapper.classList.contains("fulltab")){
+                return;  // nothing to do, we are already in the right state
+            }
 
-					wrapper.classList.toggle("fulltab");
-					initializeJustifiedGallery({
-						rowHeight : {{ $rowHeight }} * (activate ? 1.5 : 1.0),
-						lastRow: (activate ? "nojustify": {{ $lastRowJustification }}),
-						filter: activeFilterFunction,
-					});
-					fullTabButton.html(wrapper.classList.contains("fulltab") ? compressIcon : expandIcon)
-				};
+            wrapper.classList.toggle("fulltab");
+            initializeJustifiedGallery({
+                rowHeight : {{ $rowHeight }} * (activate ? 1.5 : 1.0),
+                lastRow: (activate ? "nojustify": {{ $lastRowJustification }}),
+                filter: activeFilterFunction,
+            });
+            fullTabButton.innerHTML = wrapper.classList.contains("fulltab") ? compressIcon : expandIcon;
+        };
 
-				const fullTabButton = $("<button/>");
-				fullTabButton.html(expandIcon);
-				fullTabButton.click(() => setFulltab(!wrapper.classList.contains("fulltab")));
-				filterBar.append(fullTabButton);
-				$(document).keyup(e => {
-					// when ESC is pressed
-					if (e.keyCode === 27){
-						setFulltab(false);
-					}
-				});
+        const fullTabButton = document.createElement("button");
+        fullTabButton.innerHTML = expandIcon;
+        fullTabButton.addEventListener("click", () => setFulltab(!wrapper.classList.contains("fulltab")));
+        filterBar.append(fullTabButton);
+        document.addEventListener("keyup", e => {
+            // when ESC is pressed
+            if (e.keyCode === 27){
+                setFulltab(false);
+            }
+        });
 
-				function activateFilterButton(filterButton) {
-					// activate associated filter
-					galleryInitialized = true;
-					activeFilterFunction = filterButton.filter;
-					initializeJustifiedGallery({filter : activeFilterFunction});
-					// remove select class from all other selected buttons
-					filterBar.find('.selected').removeClass('selected');
-					filterButton.addClass("selected");
-				};
+        function activateFilterButton(filterButton) {
+            // activate associated filter
+            galleryInitialized = true;
+            activeFilterFunction = filterButton.filter;
+            initializeJustifiedGallery({filter : activeFilterFunction});
+            // remove select class from all other selected buttons
+            filterBar.querySelectorAll(".selected").forEach(button => button.classList.remove("selected"));
+            filterButton.classList.add("selected");
+        };
 
-				// check if the url contains an instruction to apply a specific filter
-				// eg. example.com/images/#gallery-filter=Birds
-				const params = new URLSearchParams(location.hash.replace(/^\#/,""));
-				let activeFilter = params.get('gallery-filter');
-				if (!activeFilter) {
-					// default to first filter
-					activeFilter = filterOptions[0].label;
-				}
+        // check if the url contains an instruction to apply a specific filter
+        // eg. example.com/images/#gallery-filter=Birds
+        const params = new URLSearchParams(location.hash.replace(/^\#/,""));
+        let activeFilter = params.get('gallery-filter');
+        if (!activeFilter) {
+            // default to first filter
+            activeFilter = filterOptions[0].label;
+        }
 
-				// create a button for each filter entry
-				filterOptions.forEach(filterConfig => {
-					let filter;  // create a filter function based on the available attributes of filterConfig
-					if(filterConfig.tags) {
-						filter = createTagFilter(filterConfig.tags);
-					} else if(filterConfig.rating){
-						if(filterConfig.rating.includes("-")){
-							minMax = filterConfig.rating.split("-");  // e.g. "3-5"
-						} else {
-							minMax = [filterConfig.rating, filterConfig.rating];  // e.g. "4"
-						}
-						filter = createRatingFilter(parseInt(minMax[0]), parseInt(minMax[1]));
-					} else if(filterConfig.color_label){
-						filter = createColorLabelFilter(filterConfig.color_label);
-					} else if(filterConfig.description){
-						filter = createImageDescriptionFilter(filterConfig.description);
-					} else {
-						// default to always true filter
-						filter = createMetadataFilter(meta => true);
-					}
+        // create a button for each filter entry
+        filterOptions.forEach(filterConfig => {
+            let filter;  // create a filter function based on the available attributes of filterConfig
+            if(filterConfig.tags) {
+                filter = createTagFilter(filterConfig.tags);
+            } else if(filterConfig.rating){
+                let minMax;
+                if(filterConfig.rating.includes("-")){
+                    minMax = filterConfig.rating.split("-");  // e.g. "3-5"
+                } else {
+                    minMax = [filterConfig.rating, filterConfig.rating];  // e.g. "4"
+                }
+                filter = createRatingFilter(parseInt(minMax[0]), parseInt(minMax[1]));
+            } else if(filterConfig.color_label){
+                filter = createColorLabelFilter(filterConfig.color_label);
+            } else if(filterConfig.description){
+                filter = createImageDescriptionFilter(filterConfig.description);
+            } else {
+                // default to always true filter
+                filter = createMetadataFilter(meta => true);
+            }
 
-					const filterButton = $("<button/>");
-					filterButton.text(filterConfig.label);
-					filterButton.filter = filter;
-					filterButton.click(() => {
-						activateFilterButton(filterButton);
+            const filterButton = document.createElement("button");
+            filterButton.textContent = filterConfig.label;
+            filterButton.filter = filter;
+            filterButton.addEventListener("click", () => {
+                activateFilterButton(filterButton);
 
-						{{ if $storeSelectedFilterInUrl }}
-							// save applied filter in browser url
-							const params = new URLSearchParams(location.hash.replace(/^\#/,""));
-							params.set('gallery-filter', filterConfig.label);
-							window.history.replaceState("", "", location.pathname + location.search + "#" + params.toString());
-						{{ end }}
-					});
-					filterBar.append(filterButton);
+                {{ if $storeSelectedFilterInUrl }}
+                    // save applied filter in browser url
+                    const params = new URLSearchParams(location.hash.replace(/^\#/,""));
+                    params.set('gallery-filter', filterConfig.label);
+                    window.history.replaceState("", "", location.pathname + location.search + "#" + params.toString());
+                {{ end }}
+            });
+            filterBar.append(filterButton);
 
-					if(filterConfig.label.toLowerCase() === activeFilter.toLowerCase()) {
-						activateFilterButton(filterButton);
-					}
-				});
-			{{ end }}
-		});
-
-	// End of our variable-isolating and self-executing anonymous function.
-	// We call it with the one version of jQuery that was used to load our plugins.
-	// See: http://blog.nemikor.com/2009/10/03/using-multiple-versions-of-jquery/
-	})(window.HSCGjQuery)
+            if(filterConfig.label.toLowerCase() === activeFilter.toLowerCase()) {
+                activateFilterButton(filterButton);
+            }
+        });
+    {{ end }}
 </script>
