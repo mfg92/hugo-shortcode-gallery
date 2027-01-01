@@ -360,11 +360,13 @@ Ordinal: {{ .Ordinal}}
                     }
                 {{ end }}
 
-                if (swipeboxInstance) {
-                    swipeboxInstance.refresh();
-                } else {
-                    swipeboxInstance = window.HSCGjQuery(galleryElement).find(".galleryImg").swipebox(
-                        Object.assign({}, { {{ $swipeboxParameters | safeJS }} })
+                if (!swipeboxInstance) {
+                    swipeboxInstance = window.HSCGjQuery(galleryElement).swipebox(
+                        Object.assign(
+                            {},
+                            { {{ $swipeboxParameters | safeJS }} },
+                            { selector: ".galleryImg" }
+                        )
                     );
                 }
             }
